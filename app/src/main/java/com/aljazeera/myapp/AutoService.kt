@@ -17,6 +17,7 @@ class AutoService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
+        log("الخدمة اشتغلت")
         startWatch()
     }
 
@@ -57,6 +58,13 @@ class AutoService : AccessibilityService() {
         return null
     }
 
+    private fun log(msg: String) {
+        try {
+            File("/sdcard/myapp_log.txt").appendText(msg + "\n")
+        } catch (e: Exception) {
+        }
+    }
+
     private fun startWatch() {
         if (watch != null) return
         watch = Thread {
@@ -85,17 +93,27 @@ class AutoService : AccessibilityService() {
 
     private fun handle(cmd: String) {
         val name = cmd.removePrefix("run").trim()
+        log("أمر: " + name)
         val w = findWindow(name)
         if (w == null) {
+            log("ما في نافذة اسمها: " + name)
             toast("ما في نافذة اسمها: " + name)
             return
         }
+        log("لقيت النافذة: " + w.name + " pkg=" + w.pkg)
         toast("شغّلت: " + w.name)
         if (w.pkg.isNotEmpty()) {
             val i = packageManager.getLaunchIntentForPackage(w.pkg)
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(i)
+                try {
+                    startActivity(i)
+                    log("فتحت التطبيق")
+                } catch (e: Exception) {
+                    log("فشل الفتح: " + e.toString())
+                }
+            } else {
+                log("ما في launch intent")
             }
         }
     }
