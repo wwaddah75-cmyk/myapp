@@ -59,6 +59,29 @@ class MainActivity : Activity() {
         setContentView(root)
         load()
         render()
+
+        val c = intent?.getStringExtra("cmd")
+        if (!c.isNullOrBlank()) runCmd(c)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val c = intent.getStringExtra("cmd")
+        if (!c.isNullOrBlank()) runCmd(c)
+    }
+
+    private fun runCmd(raw: String) {
+        val name = raw.trim()
+        val w = windows.firstOrNull { it.name == name }
+        if (w == null) {
+            Toast.makeText(this, "ما في نافذة اسمها: " + name, Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "شغّلت: " + w.name, Toast.LENGTH_SHORT).show()
+        if (w.pkg.isNotEmpty()) {
+            val i = packageManager.getLaunchIntentForPackage(w.pkg)
+            if (i != null) startActivity(i)
+        }
     }
 
     override fun onResume() {
