@@ -2,6 +2,7 @@ package com.aljazeera.myapp
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -9,16 +10,20 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import org.json.JSONArray
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.URLDecoder
 
 class AutoService : AccessibilityService() {
 
     private var watch: Thread? = null
+    private var server: ServerSocket? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
-        log("الخدمة اشتغلت")
         startWatch()
+        startServer()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -30,12 +35,20 @@ class AutoService : AccessibilityService() {
     override fun onDestroy() {
         inst = null
         watch = null
+        try { server?.close() } catch (e: Exception) {}
         super.onDestroy()
     }
 
     private fun toast(msg: String) {
         Handler(Looper.getMainLooper()).post {
             Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun log(msg: String) {
+        try {
+            File("/sdcard/myapp_log.txt").appendText(msg + "\n")
+        } catch (e: Exception) {
         }
     }
 
@@ -56,13 +69,6 @@ class AutoService : AccessibilityService() {
         } catch (e: Exception) {
         }
         return null
-    }
-
-    private fun log(msg: String) {
-        try {
-            File("/sdcard/myapp_log.txt").appendText(msg + "\n")
-        } catch (e: Exception) {
-        }
     }
 
     private fun startWatch() {
@@ -112,10 +118,110 @@ class AutoService : AccessibilityService() {
                 } catch (e: Exception) {
                     log("فشل الفتح: " + e.toString())
                 }
-            } else {
-                log("ما في launch intent")
             }
         }
+    }
+
+    private fun decode(s: String): String = URLDecoder.decode(s, "UTF-8")
+
+    private fun param(query: String, key: String): String {
+        for (kv in query.split("&")) {
+            val i = kv.indexOf('=')
+            if (i > 0 && kv.substring(0, i) == key) return decode(kv.substring(i + 1))
+        }
+        return ""
+    }
+
+    private fun findNodeByText(n: AccessibilityNodeInfo?, t: String): AccessibilityNodeInfo? {
+        if (n == null) return null
+        val tx = n.text?.toString() ?: ""
+        val cd = n.contentDescription?.toString() ?: ""
+        if (tx.contains(t) || cd.contains(t)) return n
+        for (i in 0 until n.childCount) {
+            val r = findNodeByText(n.getChild(i), t)
+            if (r != null) return r
+        }
+        return null
+    }
+
+    private fun tapText(t: String): String {
+        val root = rootInActiveWindow ?: return "no-root"
+        val n = findNodeByText(root, t) ?: return "not-found"
+        var cur: AccessibilityNodeInfo? = n
+        while (cur != null) {
+            if (cur.isClickable) {
+                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "ok"
+            }
+            cur = cur.parent
+        }
+        return "not-clickable"
+    }
+
+    private fun typeText(t: String): String {
+        val root = rootInActiveWindow ?: return "no-root"
+        val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "no-focus"
+        val b = Bundle()
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t)
+        return if (f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) "ok" else "failed"
+    }
+
+    private fun handleRequest(line: String): String {
+        val parts = line.split(" ")
+        val full = parts.getOrNull(1) ?: "/"
+        val qi = full.indexOf('?')
+        val route = if (qi >= 0) full.substring(0, qi) else full
+        val query = if (qi >= 0) full.substring(qi + 1) else ""
+        return when (route) {
+            "/screen" -> screenText()
+            "/tap" -> tapText(param(query, "text"))
+            "/type" -> typeText(param(query, "text"))
+            "/back" -> {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                "ok"
+            }
+            "/home" -> {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                "ok"
+            }
+            "/cmd" -> {
+                handle(param(query, "name"))
+                "ok"
+            }
+            else -> "routes: /screen /tap?text= /type?text= /back /home /cmd?name="
+        }
+    }
+
+    private fun startServer() {
+        if (server != null) return
+        Thread {
+            try {
+                val ss = ServerSocket()
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress("127.0.0.1", 8765))
+                server = ss
+                log("السيرفر شغال 8765")
+                while (inst != null) {
+                    val c = ss.accept()
+                    Thread {
+                        try {
+                            val inp = c.getInputStream().bufferedReader()
+                            val line = inp.readLine() ?: ""
+                            val out = handleRequest(line)
+                            val bytes = out.toByteArray(Charsets.UTF_8)
+                            val w = c.getOutputStream()
+                            w.write(("HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + bytes.size + "\r\n\r\n").toByteArray())
+                            w.write(bytes)
+                            w.flush()
+                        } catch (e: Exception) {
+                        } finally {
+                            try { c.close() } catch (e: Exception) {}
+                        }
+                    }.start()
+                }
+            } catch (e: Exception) {
+                log("server error: " + e.toString())
+            }
+        }.start()
     }
 
     companion object {
