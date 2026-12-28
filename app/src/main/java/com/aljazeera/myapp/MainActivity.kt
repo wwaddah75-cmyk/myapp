@@ -2,106 +2,191 @@ package com.aljazeera.myapp
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class Window(
+    var name: String = "",
+    var pkg: String = "",
+    var appLabel: String = "",
+    var target: String = "",
+    var method: String = ""
+)
 
 class MainActivity : Activity() {
 
-    private lateinit var btnA: Button
-    private lateinit var btnB: Button
-    private lateinit var tvA: TextView
-    private lateinit var tvB: TextView
-
-    private var pkgA: String? = null
-    private var lblA: String? = null
-    private var pkgB: String? = null
-    private var lblB: String? = null
-
-    private val prefs by lazy { getSharedPreferences("myapp", MODE_PRIVATE) }
+    private val windows = ArrayList<Window>()
+    private lateinit var listBox: LinearLayout
+    private val file: File get() = File(filesDir, "windows.json")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        pkgA = prefs.getString("pkgA", null)
-        lblA = prefs.getString("lblA", null)
-        pkgB = prefs.getString("pkgB", null)
-        lblB = prefs.getString("lblB", null)
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 64, 48, 48)
+            setPadding(32, 48, 32, 32)
         }
+        root.addView(TextView(this).apply { text = "نوافذ الأتمتة"; textSize = 24f })
 
-        root.addView(TextView(this).apply {
-            text = "اختر التطبيقين اللي بدك تربطهم"
-            textSize = 22f
+        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(listBox)
+
+        root.addView(Button(this).apply {
+            text = "+ نافذة جديدة"
+            setOnClickListener { editWindow(null) }
         })
 
-        tvA = TextView(this).apply { textSize = 18f; setPadding(0, 40, 0, 8) }
-        btnA = Button(this).apply {
-            text = "اختر التطبيق الأول"
-            setOnClickListener { pickApp(1) }
-        }
-        root.addView(tvA)
-        root.addView(btnA)
+        setContentView(root)
+        load()
+        render()
+    }
 
-        tvB = TextView(this).apply { textSize = 18f; setPadding(0, 40, 0, 8) }
-        btnB = Button(this).apply {
-            text = "اختر التطبيق الثاني"
-            setOnClickListener { pickApp(2) }
-        }
-        root.addView(tvB)
-        root.addView(btnB)
-
-        val btnOpen = Button(this).apply {
-            text = "افتح التطبيق الأول"
-            setOnClickListener {
-                val p = pkgA
-                if (p != null) {
-                    val i = packageManager.getLaunchIntentForPackage(p)
-                    if (i != null) startActivity(i)
+    private fun load() {
+        windows.clear()
+        try {
+            if (file.exists()) {
+                val arr = JSONArray(file.readText())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    windows.add(
+                        Window(
+                            o.optString("name"), o.optString("pkg"),
+                            o.optString("appLabel"), o.optString("target"), o.optString("method")
+                        )
+                    )
                 }
             }
+        } catch (e: Exception) {
         }
-        root.addView(btnOpen)
-
-        setContentView(root)
-        refreshLabels()
     }
 
-    private fun refreshLabels() {
-        tvA.text = if (lblA != null) "الأول: $lblA" else "الأول: - ما اخترت - "
-        tvB.text = if (lblB != null) "الثاني: $lblB" else "الثاني: - ما اخترت - "
+    private fun save() {
+        val arr = JSONArray()
+        for (w in windows) {
+            arr.put(
+                JSONObject()
+                    .put("name", w.name).put("pkg", w.pkg).put("appLabel", w.appLabel)
+                    .put("target", w.target).put("method", w.method)
+            )
+        }
+        file.writeText(arr.toString())
     }
 
-    private fun pickApp(which: Int) {
+    private fun render() {
+        listBox.removeAllViews()
+        if (windows.isEmpty()) {
+            listBox.addView(TextView(this).apply { text = "ما في نوافذ — اضغط \"+ نافذة جديدة\""; textSize = 16f })
+        }
+        for ((i, w) in windows.withIndex()) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+            row.addView(Button(this).apply {
+                text = w.name.ifEmpty { "(بلا اسم)" }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    Toast.makeText(this@MainActivity, "لسا قيد البناء: " + w.name, Toast.LENGTH_SHORT).show()
+                }
+            })
+            row.addView(Button(this).apply {
+                text = "تعديل"
+                setOnClickListener { editWindow(i) }
+            })
+            row.addView(Button(this).apply {
+                text = "حذف"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setMessage("حذف النافذة وسيناريوها؟")
+                        .setPositiveButton("حذف") { _, _ ->
+                            windows.removeAt(i); save(); render()
+                        }
+                        .setNegativeButton("إلغاء", null)
+                        .show()
+                }
+            })
+            listBox.addView(row)
+
+            listBox.addView(TextView(this).apply {
+                text = "التطبيق: " + (if (w.appLabel.isEmpty()) w.pkg.ifEmpty { "—" } else w.appLabel) +
+                        " | الوجهة: " + w.target.ifEmpty { "—" }
+                textSize = 14f
+            })
+        }
+    }
+
+    private fun editWindow(idx: Int?) {
+        val w = if (idx == null) Window() else windows[idx]
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 20)
+        }
+
+        val etName = EditText(this).apply { hint = "اسم النافذة"; setText(w.name) }
+        val etApp = EditText(this).apply {
+            hint = "التطبيق الوجهة (اضغط الزر تحته)"
+            setText(if (w.appLabel.isEmpty()) w.pkg else w.appLabel + " — " + w.pkg)
+            isEnabled = false
+        }
+        val etTarget = EditText(this).apply { hint = "القناة أو المحادثة بالاسم"; setText(w.target) }
+        val etMethod = EditText(this).apply { hint = "طريقة النشر (توقيع، صياغة...)"; setText(w.method) }
+
+        var chosenPkg = w.pkg
+        var chosenLbl = w.appLabel
+
+        box.addView(TextView(this).apply { text = "الاسم"; textSize = 14f })
+        box.addView(etName)
+        box.addView(Button(this).apply {
+            text = "اختر التطبيق"
+            setOnClickListener {
+                pickApp { pkg, lbl ->
+                    chosenPkg = pkg
+                    chosenLbl = lbl
+                    etApp.setText(lbl + " — " + pkg)
+                }
+            }
+        })
+        box.addView(etApp)
+        box.addView(TextView(this).apply { text = "الوجهة"; textSize = 14f })
+        box.addView(etTarget)
+        box.addView(TextView(this).apply { text = "طريقة النشر"; textSize = 14f })
+        box.addView(etMethod)
+
+        AlertDialog.Builder(this)
+            .setTitle(if (idx == null) "نافذة جديدة" else "تعديل النافذة")
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                val nw = Window(
+                    etName.text.toString().trim(),
+                    chosenPkg, chosenLbl,
+                    etTarget.text.toString().trim(),
+                    etMethod.text.toString().trim()
+                )
+                if (nw.name.isEmpty()) nw.name = "نافذة"
+                if (idx == null) windows.add(nw) else windows[idx] = nw
+                save(); render()
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun pickApp(onPick: (String, String) -> Unit) {
         val pm = packageManager
-        val myPkg = packageName
-        val apps: List<ApplicationInfo> =
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                .filter { it.packageName != myPkg }
-                .sortedBy { it.loadLabel(pm).toString().lowercase() }
-
+        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            .filter { it.packageName != packageName }
+            .sortedBy { it.loadLabel(pm).toString().lowercase() }
         val labels = apps.map { it.loadLabel(pm).toString() + "\n" + it.packageName }
         AlertDialog.Builder(this)
             .setTitle("اختر التطبيق")
             .setItems(labels.toTypedArray()) { _, i ->
-                val app = apps[i]
-                val lbl = app.loadLabel(pm).toString()
-                if (which == 1) {
-                    pkgA = app.packageName; lblA = lbl
-                } else {
-                    pkgB = app.packageName; lblB = lbl
-                }
-                prefs.edit()
-                    .putString("pkgA", pkgA).putString("lblA", lblA)
-                    .putString("pkgB", pkgB).putString("lblB", lblB)
-                    .apply()
-                refreshLabels()
+                onPick(apps[i].packageName, apps[i].loadLabel(pm).toString())
             }
             .show()
     }
