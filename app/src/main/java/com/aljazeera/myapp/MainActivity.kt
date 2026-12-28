@@ -2,7 +2,9 @@ package com.aljazeera.myapp
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
@@ -25,6 +27,7 @@ class MainActivity : Activity() {
 
     private val windows = ArrayList<Window>()
     private lateinit var listBox: LinearLayout
+    private lateinit var accStatus: TextView
     private val file: File get() = File(filesDir, "windows.json")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,9 +47,26 @@ class MainActivity : Activity() {
             setOnClickListener { editWindow(null) }
         })
 
+        accStatus = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 8) }
+        root.addView(accStatus)
+        root.addView(Button(this).apply {
+            text = "تشغيل خدمة الإمكانية"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        })
+
         setContentView(root)
         load()
         render()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::accStatus.isInitialized) {
+            accStatus.text = if (AutoService.inst != null) "خدمة الإمكانية: شغالة ✅"
+            else "خدمة الإمكانية: متوقفة — شغّلها من الزر"
+        }
     }
 
     private fun load() {
